@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skilltrail"
-version = "0.3.0"
+version = "0.4.0"
 description = "Trace local links before distributing an AI skill"
 authors = [{name = "Mohammed Taher"}]
 requires-python = ">=3.10"

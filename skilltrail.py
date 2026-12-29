@@ -1,5 +1,9 @@
 """SkillTrail — trace the local files an agent skill needs, without running it."""
 import argparse
+import io
+import tempfile
+import unicodedata
+import zipfile
 import json
 import difflib
 import posixpath
@@ -10,7 +14,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import unquote
 
-LINK = re.compile(r'\]\(\s*(?:<([^>]+)>|((?:[^\s()]+|\([^()]*\))+))(?:\s+"[^"]*")?\s*\)')
+LINK = re.compile(r'\]\(\s*(?:<([^>]+)>|((?:[^\s()]|\([^()]*\))+))(?:\s+"[^"]*")?\s*\)')
 BARE = re.compile(r'(?<![\w/.:~-])((?:(?:\.\.?/)+|(?:references|scripts|assets)/)[\w./+@-]+\.[\w-]+(?:#[\w-]+)?)')
 
 
@@ -141,7 +145,7 @@ article{{display:grid;grid-template-columns:112px 1fr;gap:8px}}b{{color:#ae3a27;
 [data-state=external] b{{color:#835500}}[data-state=ok] b{{color:#067358}}h3{{margin:4px 0;font:600 16px monospace}}
 code{{display:block;color:#426280;margin-top:6px}}select{{padding:8px;border-radius:8px;background:white;color:inherit}}
 summary{{cursor:pointer;font-weight:650}}footer{{margin-top:24px}}@media(max-width:570px){{article{{display:block}}header small{{font-size:11px}}}}
-</style><main><header>↳ SkillTrail <small>OFFLINE / 0.3.0</small></header>
+</style><main><header>↳ SkillTrail <small>OFFLINE / 0.4.0</small></header>
 <aside><span>{e(data['skill'])}/SKILL.md</span><h1>{'No detected blockers' if data['standalone'] else 'Needs attention before sharing'}</h1>
 <section><div><strong>{len(data['files'])}</strong>Files</div><div><strong>{len(data['referenced_siblings'])}</strong>Siblings</div><div><strong>{data['errors']}</strong>Issues</div></section></aside>
 <details><summary>Referenced files · {len(data['files'])}</summary>
@@ -181,10 +185,69 @@ def case_patch(root, data):
                 yield '\n\\ No newline at end of file\n'
 
 
+ALLOWED = set('md markdown txt csv tsv json yaml yml toml xml html css js mjs cjs ts tsx jsx py sh ps1 rb go rs sql j2 svg png jpg jpeg webp gif pdf'.split())
+
+
+def check_member(name, seen):
+    """Reject ambiguous, sensitive-looking and non-portable archive entries."""
+    for part in name.split('/'):
+        if (not part or part.startswith('.') or part.endswith((' ', '.'))
+                or re.search(r'[\x00-\x1f<>:"\\|?*]', part)
+                or re.match(r'(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)', part)
+                or re.search(r'(?i)(^|[_. -])(secrets?|credentials?|tokens?|passwords?|private[-_]?key)([_. -]|$)', part)):
+            raise ValueError(f'Excluded path: {name!r}')
+    if Path(name).suffix.lower()[1:] not in ALLOWED:
+        raise ValueError(f'Unsupported file type: {name!r}')
+    for i in range(1, len(name.split('/')) + 1):
+        prefix = '/'.join(name.split('/')[:i])
+        key = unicodedata.normalize('NFC', prefix).casefold()
+        if seen.setdefault(key, prefix) != prefix:
+            raise ValueError(f'Case or Unicode collision: {name!r}')
+
+
+def bundle(root, data, destination):
+    if data['errors']:
+        raise ValueError('Resolve broken or ambiguous references before packing')
+    if len(data['files']) > 500:
+        raise ValueError('More than 500 files')
+    root = Path(root).resolve(strict=True)
+    total, seen = 0, {}
+    buf = io.BytesIO()
+    with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(buf, 'w') as archive:
+        for local in data['files']:
+            name = Path(local).as_posix()
+            check_member(name, seen)
+            file = root / local
+            if resolve(root, Path(), local)[1] != 'ok' or not file.is_file():
+                raise ValueError(f'File changed: {name!r}')
+            total += file.stat().st_size
+            if total > 25_000_000:
+                raise ValueError('Bundle exceeds 25 MB')
+            payload = file.read_bytes()
+            if len(payload) != file.stat().st_size:
+                raise ValueError('Source changed during scan')
+            copy = Path(temp, local)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(payload)
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = (0o100755 if file.stat().st_mode & 0o111 else 0o100644) << 16
+            archive.writestr(info, payload)
+        if audit(temp, data['skill']) != data:
+            raise ValueError('Isolated audit differs from source. Recheck files.')
+    with zipfile.ZipFile(buf) as archive:
+        if archive.testzip() is not None:
+            raise ValueError('ZIP integrity check failed')
+    with Path(destination).open('xb') as output:
+        output.write(buf.getbuffer())
+    return dict(path=str(destination), bytes=buf.tell(), files=len(data['files']), checked=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('collection', type=Path)
     parser.add_argument('skill')
+    parser.add_argument('--bundle', type=Path, help='Create a checked ZIP of reachable files')
     parser.add_argument('--patch', type=Path, help='Write a reviewable case-fix diff')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--html', type=Path, help='Create a new offline report')
@@ -192,6 +255,10 @@ def main():
     args = parser.parse_args()
     try:
         data = audit(args.collection, args.skill)
+        if args.bundle and args.strict and data['referenced_siblings']:
+            raise ValueError('Strict mode excludes siblings. Omit --strict to include them.')
+        if args.bundle and not data['errors']:
+            data['bundle'] = bundle(args.collection, data, args.bundle)
         if args.patch:
             with args.patch.open('x', encoding='utf8', newline='') as patch:
                 patch.writelines(case_patch(args.collection, data))
@@ -204,6 +271,8 @@ def main():
         print(json.dumps(data, ensure_ascii=True, indent=2))
     else:
         print(f"{len(data['files'])} files | {data['errors']} issues | siblings: {data['referenced_siblings']!r}")
+        if args.bundle:
+            print(f'Checked bundle: {args.bundle}' if 'bundle' in data else 'Bundle blocked by unresolved links')
         for row in data['links']:
             if row['status'] != 'ok':
                 label = 'prerequisite' if row['prerequisite'] else 'reference'

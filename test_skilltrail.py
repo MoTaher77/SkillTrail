@@ -79,3 +79,49 @@ class Tests(unittest.TestCase):
 
     def test_drive_letter(self):
         self.assertEqual(self.scan('[guide](C:/foo.md)')['links'][0]['status'], 'nonportable')
+
+    def test_isolated_bundle(self):
+        import zipfile
+        from skilltrail import bundle
+        (self.root/'base').mkdir()
+        (self.root/'base/SKILL.md').write_text('[a](../drive/SKILL.md)')
+        (self.root/'base/.env').write_text('ignored')
+        data = self.scan('[base](../base/SKILL.md)')
+        archive = self.root/'one.zip'
+        bundle(self.root, data, archive)
+        with zipfile.ZipFile(archive) as z:
+            self.assertEqual(z.namelist(), ['base/SKILL.md','drive/SKILL.md'])
+            z.extractall(self.root/'verify')
+        self.assertEqual(audit(self.root/'verify','drive'), data)
+        with self.assertRaises(FileExistsError):
+            bundle(self.root, data, archive)
+        bundle(self.root, data, self.root/'two.zip')
+        self.assertEqual(archive.read_bytes(), (self.root/'two.zip').read_bytes())
+
+    def test_unresolved_bundle(self):
+        from skilltrail import bundle
+        dest = self.root/'broken.zip'
+        with self.assertRaises(ValueError):
+            bundle(self.root,self.scan('[x](missing.md)'),dest)
+        self.assertFalse(dest.exists())
+
+    def test_excluded_files(self):
+        from skilltrail import bundle
+        for path in ['.env','credentials.json','test.pem','CON.md','private-key.txt']:
+            (self.entry.parent/path).touch()
+            with self.assertRaises(ValueError):
+                bundle(self.root,self.scan(f'[x]({path})'),self.root/'bad.zip')
+
+    def test_changed_source(self):
+        from skilltrail import bundle
+        data = self.scan('hello')
+        self.entry.write_text('[x](missing.md)')
+        with self.assertRaises(ValueError):
+            bundle(self.root,data,self.root/'bad.zip')
+
+    def test_collision(self):
+        from skilltrail import check_member
+        seen = {}
+        check_member('Dir/file.md',seen)
+        with self.assertRaises(ValueError):
+            check_member('dir/other.md',seen)

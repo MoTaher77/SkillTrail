@@ -1,15 +1,31 @@
 # SkillTrail
 [العربية](README.ar.md)
 
-**Find out what breaks when someone installs just one AI skill.**
+**Pick one AI skill from a repository and export its linked files as a checked ZIP.**
 
 A skill links to a guide. That guide loads a sibling skill. The full repository works, but the single-folder download leaves the user stranded. SkillTrail follows local references across Markdown files and shows the shortest discovered trail to each problem, down to the line.
 
 Python 3.10+ · Standard library only · Offline · No skill execution
 
-## Try it in a browser
+## Package a skill in your browser
 
-[Download the English / Arabic inspector](https://github.com/MoTaher77/SkillTrail/raw/refs/heads/main/docs/index.html) and open the HTML file locally. Paste SKILL.md and list relative file paths, or select a folder containing SKILL.md. The inspector reads the entry file and filenames locally. It checks direct links only. Review exported paths before sharing JSON.
+[Download SkillTrail](https://github.com/MoTaher77/SkillTrail/raw/refs/heads/main/docs/index.html) and open the HTML file locally. Choose **Try a collection**. The brief example pulls in a nested guide and a shared skill. Switch to draft to see why export is blocked.
+
+For real projects, open a GitHub source ZIP and select a SKILL.md. Review the paths, then download the checked ZIP. The browser reopens the output and follows the links again. Source paths are preserved, including the repository wrapper. Unpack to a fresh directory and keep the relative layout. The text editor below is a separate direct-link check. It never changes your ZIP.
+
+## Build a checked ZIP from disk
+
+```sh
+python3 skilltrail.py examples format --json
+python3 skilltrail.py examples format --bundle format.zip
+python3 -m zipfile -l format.zip
+```
+
+The example includes format/SKILL.md and shared/SKILL.md. The CLI repeats its audit in an isolated directory and tests ZIP integrity before writing. Broken links block packaging. Existing destinations are never overwritten. Use a static trusted checkout. Inspect the JSON file list before exporting.
+
+**Limits.** Both packers include only detected local references, including optional links. Dynamic imports, code fences, setup requirements, permissions and unlinked licenses may be missed. Review private content and redistribution rights before sharing. Common sensitive filenames, hidden files, symlinks and unsupported extensions can block export. Filename rules cannot detect secrets in file contents. A successful export only checks detected paths and archive integrity. Neither tool runs the skill.
+
+Up to 500 selected files and 25 MB combined, with 2 MB per Markdown document. The browser accepts single-volume UTF-8 ZIPs up to 40 MB and 12,000 entries, with stored or deflate compression. Use a modern browser with DecompressionStream support. Browser exports omit executable bits. Browser and CLI parsers may differ on complex Markdown.
 
 ## Run with npx
 

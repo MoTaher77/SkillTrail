@@ -23,6 +23,21 @@ footer{padding:24px 0;font-size:14px}#results{max-height:410px;overflow:auto}#ac
 <main><div class="hero"><span class="badge" data-t="● Local scan|● فحص محلي"></span>
 <h1 data-t="Will your skill work on its own?|هل تعمل مهارتك بمفردها؟"></h1>
 <p data-t="Compare links in SKILL.md with your file list. Your text stays in this browser.|قارن روابط SKILL.md بقائمة ملفاتك. يبقى النص داخل متصفحك."></p></div>
+<section id="builder">
+<div class="row"><h2 data-t="Build a portable skill|إنشاء حزمة مهارة"></h2><span class="badge" data-t="ZIP · offline|ZIP · محلي"></span></div>
+<p data-t="Choose a GitHub ZIP, select a skill, then review the files it links to. No uploads.|اختر ملف ZIP من GitHub وحدّد المهارة وراجع الملفات المرتبطة بها. لا تُرفع ملفاتك."></p>
+<div class="row"><div class="row"><input id="zipfile" type="file" accept=".zip" hidden><button class="primary" id="importZip" data-t="Open ZIP|فتح ZIP"></button><button id="sampleZip" data-t="Try a collection|جرّب مجموعة"></button></div><small data-t="ZIP ≤ 40 MB · 12,000 entries|حتى 40 ميجابايت و12 ألف عنصر"></small></div>
+<div id="workspace" hidden>
+<label for="entry" data-t="Which skill do you want to move?|ما المهارة التي تريد نقلها؟"></label>
+<select id="entry" dir="ltr"></select>
+<div id="summary" aria-live="polite"></div><div id="manifest"></div>
+<p id="warn" data-t="Review before sharing. Only detected references are included. Check scripts, private data and licenses yourself.|راجع الملفات قبل المشاركة. تُضمَّن المراجع المكتشفة فقط. تأكد من ملفات التشغيل والبيانات الخاصة والتراخيص."></p>
+<button id="download" disabled data-t="Download checked ZIP|تنزيل الحزمة المفحوصة"></button>
+</div><div id="ziperror" role="alert"></div></section>
+<style>
+#builder{margin-bottom:20px;border-top:4px solid #5345dc}#builder p{margin:10px 0 16px}
+#entry{width:100%;text-overflow:ellipsis}#summary{font-weight:bold;margin:16px 0 8px}#manifest{max-height:240px;overflow:auto}#manifest code{padding:7px 12px;border-radius:8px;overflow-wrap:anywhere}#warn{font-size:14px}#ziperror{color:#ae3243;overflow-wrap:anywhere}button:disabled{opacity:.55;cursor:default}#download:enabled{color:white;background:#09664e}
+</style>
 <div class="grid"><section><div class="row"><h2 data-t="Skill files|ملفات المهارة"></h2><button id="demo" data-t="Load example|تحميل المثال"></button></div>
 <label for="body">SKILL.md</label><textarea dir="ltr" id="body" rows="7" spellcheck="false"></textarea>
 <label for="paths" data-t="Available paths · one per line|المسارات المتاحة · مسار لكل سطر"></label>
@@ -32,8 +47,117 @@ footer{padding:24px 0;font-size:14px}#results{max-height:410px;overflow:auto}#ac
 <section id="panel"><div class="row"><h2 data-t="Link report|تقرير الروابط"></h2><select id="filter" aria-label="Filter"><option value="" data-t="All links|كل الروابط"></option><option value="missing" data-t="Missing|مفقود"></option><option value="case" data-t="Case mismatch|حالة الأحرف"></option><option value="ok" data-t="Found|موجود"></option></select></div>
 <div id="stats" aria-live="polite"></div><div id="results"></div>
 <div class="row"><button id="save" data-t="Export JSON|تصدير JSON"></button><small id="status"></small></div></section></div>
-<footer><span data-t="Direct references only. Use the CLI to follow nested guides.|يفحص الروابط المباشرة فقط. استخدم أداة سطر الأوامر لتتبّع الأدلة الفرعية."></span><a href="https://github.com/MoTaher77/SkillTrail#readme" dir="ltr">MoTaher77 · v0.3.0 ↗</a></footer></main>
+<footer><span data-t="Paste mode checks direct links. ZIP mode follows nested guides.|وضع اللصق يفحص الروابط المباشرة. وضع ZIP يتتبّع الأدلة الفرعية."></span><a href="https://github.com/MoTaher77/SkillTrail#readme" dir="ltr">MoTaher77 · v0.4.0 ↗</a></footer></main>
 <script>
+const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
+const table=Uint32Array.from({length:256},(_,x)=>{
+ for(let j=0;j<8;j++)x=x&1?0xedb88320^(x>>>1):x>>>1;
+ return x>>>0
+});
+function crc(b){
+ let x=0xffffffff;
+ for(const byte of b)x=table[(x^byte)&255]^(x>>>8);
+ return (~x)>>>0
+}
+function guard(ok,why='Invalid ZIP / ملف غير صالح'){if(!ok)throw Error(why)}
+function valid(path){
+ return path.split('/').every(x=>x&&!/^(?:\.{1,2}$|(?:con|aux|nul|prn|com\d|lpt\d)(?:\.|$))|[\x00-\x1f<>:"\\|?*]|[. ]$/i.test(x))
+}
+function permitted(path){
+ return valid(path)&&!path.split('/').some(x=>x.startsWith('.')||/(^|[_. -])(secrets?|credentials?|tokens?|passwords?|private[-_]?key)([_. -]|$)/i.test(x))&&/\.(md|markdown|txt|csv|tsv|json|yaml|yml|toml|xml|html|css|js|mjs|cjs|ts|tsx|jsx|py|sh|ps1|rb|go|rs|sql|j2|svg|png|jpg|jpeg|webp|gif|pdf)$/i.test(path)
+}
+function openZip(bytes){
+ const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ const u=p=>v.getUint16(p,true),l=p=>v.getUint32(p,true);
+ let end=bytes.length-22;
+ while(end>=0&&end>=bytes.length-65557&&l(end)!==0x06054b50)end--;
+ guard(end>=0&&l(end)===0x06054b50&&end+22+u(end+20)===bytes.length);
+ guard(!l(end+4)&&u(end+10)===u(end+8)&&u(end+10)<=12000,'Single ZIP · ≤ 12,000 entries');
+ const list=new Map();let p=l(end+16);
+ for(let i=0;i<u(end+10);i++){
+   guard(l(p)===0x02014b50);
+   const name=dec.decode(bytes.subarray(p+46,p+46+u(p+28)));
+   const flags=u(p+8),method=u(p+10),sum=l(p+16),size=l(p+24),n=l(p+20),loc=l(p+42),mode=u(p+40)&0xf000;
+   p+=46+u(p+28)+u(p+30)+u(p+32);
+   if(name.endsWith('/'))continue;
+   guard(valid(name)&&!list.has(name),'Unsafe or duplicate path / مسار غير صالح');
+   list.set(name,{size,read:async()=>{
+     guard(!(flags&1)&&(!mode||mode===0x8000)&&[0,8].includes(method)&&l(loc)===0x04034b50,'Unsupported entry / ملف غير مدعوم');
+     const start=loc+30+u(loc+26)+u(loc+28);
+     guard(start+n<=l(end+16)&&size<=25000000);
+     let data=bytes.subarray(start,start+n);
+     if(method===8){
+       const reader=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+       data=new Uint8Array(size);let offset=0;
+       try{
+         for(;;){const {value,done}=await reader.read();if(done)break;guard(offset+value.length<=size);data.set(value,offset);offset+=value.length}
+         guard(offset===size)
+       }finally{await reader.cancel()}
+     }
+     guard(data.length===size&&crc(data)===sum,'CRC mismatch / ملف تالف');return data
+   }})
+ }
+ return list
+}
+function makeZip(files){
+ const chunks=[],central=[];let offset=0,len=0;
+ for(const [path,data] of files){
+   const name=enc.encode(path),sum=crc(data);
+   guard(permitted(path)&&name.length<=65535);
+   for(const c of [false,true]){
+     const size=c?46:30,header=new Uint8Array(size+name.length),v=new DataView(header.buffer);
+     const u=(p,x)=>v.setUint16(p,x,true),l=(p,x)=>v.setUint32(p,x,true);
+     l(0,c?0x02014b50:0x04034b50);if(c)u(4,20);
+     const k=c?2:0;u(4+k,20);u(6+k,2048);u(12+k,33);
+     l(14+k,sum);l(18+k,data.length);l(22+k,data.length);u(26+k,name.length);
+     header.set(name,size);
+     if(c){l(42,offset);central.push(header);len+=header.length}
+     else chunks.push(header,data)
+   }
+   offset+=30+name.length+data.length
+ }
+ const tail=new Uint8Array(22),v=new DataView(tail.buffer);
+ v.setUint32(0,0x06054b50,true);v.setUint16(8,files.size,true);v.setUint16(10,files.size,true);
+ v.setUint32(12,len,true);v.setUint32(16,offset,true);
+ return new Blob([...chunks,...central,tail],{type:'application/zip'})
+}
+async function collect(list,entry){
+ const todo=new Set([entry]),files=new Map(),errors=[],caseMap=new Map(),prefixes=new Map();
+ let total=0;
+ for(const path of list.keys()){
+   const key=path.toLowerCase();caseMap.set(key,caseMap.has(key)?null:path)
+ }
+ for(const path of todo){
+   const file=list.get(path);
+   guard(file&&permitted(path),'Excluded / مستبعد · '+path);
+   let prefix='';
+   for(const part of path.split('/')){
+     prefix+=part+'/';const key=prefix.normalize().toLowerCase();
+     guard(!prefixes.has(key)||prefixes.get(key)===prefix,'Path collision / تضارب المسارات');
+     prefixes.set(key,prefix)
+   }
+   total+=file.size;
+   guard(total<=25000000&&todo.size<=500,'Limit / الحد الأقصى 25 MB · 500 files');
+   const md=/\.md$|\.markdown$/i.test(path);
+   guard(!md||file.size<=2000000,'Markdown > 2 MB');
+   const bytes=await file.read();files.set(path,bytes);
+   if(!md)continue;
+   const body=dec.decode(bytes);
+   for(const link of inspect(body,'')){
+     const parts=path.split('/').slice(0,-1);
+     for(const part of link.path.split('/')){
+       if(part==='..'){if(!parts.length){parts.push('..');break}parts.pop()}else parts.push(part)
+     }
+     const target=link.path.startsWith('/')?'':parts.join('/');
+     if(!target||!valid(target)||!list.has(target)){
+       errors.push({source:path,line:link.line,target:link.path,suggestion:caseMap.get(target.toLowerCase())||null});
+       guard(errors.length<=2000,'Too many broken references / عدد الروابط المعطلة كبير')
+     }else todo.add(target)
+   }
+ }
+ return {files,errors,total}
+}
+
 function inspect(text, paths){
  const normalize=s=>{
    const out=[];
@@ -52,10 +176,10 @@ function inspect(text, paths){
    if(marker){if(!fence)fence=marker[0];else if(marker[0].startsWith(fence))fence='';return}
    if(fence)return;
    function add(raw){
-     if(!raw||/^(?:[\w+.-]+:|\/|#)/.test(raw))return;
+     if(!raw||/^(?:[\w+.-]{2,}:|\/\/|#)/.test(raw))return;
      let value=raw.split(/[?#]/)[0];if(!value)return;
      try{value=decodeURIComponent(value)}catch{}
-     const path=normalize(value),match=lower.get(path.toLowerCase());
+     const path=value.startsWith('/')?value:normalize(value),match=lower.get(path.toLowerCase());
      const status=files.has(path)?'ok':match?'case':'missing';
      rows.push({line:i+1,path,status,suggestion:status==='case'?match:null});
    }
@@ -102,7 +226,7 @@ function loadDemo(){
  $('body').value='# Publish a release\n\nRead [guide](references/Guide.md)\nUse `scripts/check.py`\nAttach [logo](assets/logo.svg)\nRead ../shared/SKILL.md';
  $('paths').value='references/guide.md\nscripts/check.py\n../shared/SKILL.md';scan();
 }
-$('demo').onclick=loadDemo;$('lang').onclick=()=>{ar=!ar;translate()};
+$('demo').onclick=loadDemo;$('lang').onclick=()=>{ar=!ar;translate();showBundle()};
 $('run').onclick=()=>{scan();$('panel').scrollIntoView({block:'nearest'})};
 $('filter').onchange=render;
 for(const field of ['body','paths'])$(field).oninput=()=>{sample=false;$('error').textContent='';scan()};
@@ -124,5 +248,69 @@ $('save').onclick=()=>{
  link.href=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));
  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 };
+let source=null,selection=null,runId=0;
+function showBundle(){
+ if(!selection)return;
+ const {files,errors,total}=selection;
+ $('summary').textContent=t('Files |عدد الملفات ')+files.size+' · '+Math.ceil(total/1024)+' KB · '+t('Unresolved |الروابط المعطلة ')+errors.length;
+ $('manifest').replaceChildren();
+ for(const e of errors)put($('manifest'),'code',e.source+' #'+e.line+' → '+e.target+(e.suggestion?' · '+e.suggestion:''),'missing').dir='ltr';
+ for(const name of files.keys())put($('manifest'),'code',name,'ok').dir='ltr';
+ $('download').disabled=!!errors.length;
+}
+async function choose(){
+ const id=++runId;
+ selection=null;$('download').disabled=true;$('ziperror').textContent='';
+ $('summary').textContent=t('Checking…|جارٍ الفحص…');$('manifest').replaceChildren();
+ try{
+   const result=await collect(source,$('entry').value);
+   if(id!==runId)return;
+   selection=result;showBundle()
+ }catch(err){if(id===runId){$('summary').textContent='';$('ziperror').textContent=err.message}}
+}
+function installList(list){
+ const entries=[...list.keys()].filter(x=>x==='SKILL.md'||x.endsWith('/SKILL.md')).sort();
+ guard(entries.length,'No SKILL.md found / لا يوجد ملف SKILL.md');
+ source=list;$('entry').replaceChildren();
+ for(const path of entries)put($('entry'),'option',path).value=path;
+ $('workspace').hidden=false;return choose()
+}
+$('importZip').onclick=()=>$('zipfile').click();
+$('entry').onchange=choose;
+$('zipfile').onchange=async()=>{
+ const file=$('zipfile').files[0];if(!file)return;
+ $('zipfile').value='';$('workspace').hidden=true;$('ziperror').textContent='';
+ const id=++runId;
+ try{
+   guard(file.size<=40000000,'ZIP > 40 MB');
+   const bytes=new Uint8Array(await file.arrayBuffer());
+   if(runId===id)await installList(openZip(bytes))
+ }catch(err){if(id===runId)$('ziperror').textContent=err.message}
+};
+$('sampleZip').onclick=()=>{
+ const example=new Map([
+ ['brief/SKILL.md','Read [rules](references/rules.md)'],
+ ['brief/references/rules.md','Read ../../common/SKILL.md'],
+ ['common/SKILL.md','Use concise sentences.'],
+ ['draft/SKILL.md','See [template](missing.md)'],
+ ['unused.txt','Not referenced.']
+ ]);
+ installList(new Map([...example].map(([k,v])=>[k,{size:enc.encode(v).length,read:async()=>enc.encode(v)}])))
+};
+$('download').onclick=async()=>{
+ const id=runId,entry=$('entry').value;
+ if(!selection||selection.errors.length)return;
+ $('download').disabled=true;
+ try{
+   const zip=makeZip(selection.files);
+   const verified=await collect(openZip(new Uint8Array(await zip.arrayBuffer())),entry);
+   if(id!==runId)return;
+   guard(!verified.errors.length&&verified.files.size===selection.files.size);
+   const a=document.createElement('a');a.href=URL.createObjectURL(zip);a.download=(entry.split('/').at(-2)||'skill')+'-portable.zip';
+   a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ }catch(e){$('ziperror').textContent=e.message}
+ finally{if(id===runId)$('download').disabled=false}
+};
+
 translate();loadDemo();
 </script></html>
