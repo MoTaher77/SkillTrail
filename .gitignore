@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+review.html
+findings.json
+build/
+*.egg-info/
+*.diff
