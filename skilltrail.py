@@ -141,7 +141,7 @@ article{{display:grid;grid-template-columns:112px 1fr;gap:8px}}b{{color:#ae3a27;
 [data-state=external] b{{color:#835500}}[data-state=ok] b{{color:#067358}}h3{{margin:4px 0;font:600 16px monospace}}
 code{{display:block;color:#426280;margin-top:6px}}select{{padding:8px;border-radius:8px;background:white;color:inherit}}
 summary{{cursor:pointer;font-weight:650}}footer{{margin-top:24px}}@media(max-width:570px){{article{{display:block}}header small{{font-size:11px}}}}
-</style><main><header>↳ SkillTrail <small>OFFLINE / 0.2.0</small></header>
+</style><main><header>↳ SkillTrail <small>OFFLINE / 0.3.0</small></header>
 <aside><span>{e(data['skill'])}/SKILL.md</span><h1>{'No detected blockers' if data['standalone'] else 'Needs attention before sharing'}</h1>
 <section><div><strong>{len(data['files'])}</strong>Files</div><div><strong>{len(data['referenced_siblings'])}</strong>Siblings</div><div><strong>{data['errors']}</strong>Issues</div></section></aside>
 <details><summary>Referenced files · {len(data['files'])}</summary>

@@ -11,3 +11,5 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest -v
       - run: python3 skilltrail.py examples shared --strict
+      - run: node bin/skilltrail.cjs examples shared --strict
+      - run: node test_web.cjs

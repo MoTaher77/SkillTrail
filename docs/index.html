@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SkillTrail • Local skill inspector</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#17233c;font:16px/1.55 system-ui,sans-serif}
+main,header{width:min(1120px,92%);margin:auto}header,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{height:82px}header b{font-size:23px;letter-spacing:-1px;display:flex;align-items:center;gap:10px}a{color:#39476a;text-decoration:none;font-weight:600}
+svg{background:#5345dc;border-radius:11px}button,select{cursor:pointer;border:1px solid #d5daea;border-radius:10px;padding:10px 15px;background:white;color:#2d3754;font:600 14px system-ui}
+button:hover,a:hover{color:#5141d6;border-color:#5141d6}button.primary{background:#5345dc;color:white;border:0;padding:13px 22px}
+.hero{padding:38px 0 24px;border-top:1px solid #dfe3ef}h1{font-size:clamp(30px,4.6vw,57px);line-height:1.2;letter-spacing:-.045em;margin:10px 0}
+:lang(ar) h1{letter-spacing:0}p,small,footer{color:#596581}p{margin:8px 0}.badge{color:#15634f;background:#d9f4e8;padding:5px 11px;border-radius:20px;font-size:13px;font-weight:650}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}section{background:white;border:1px solid #dfe3ef;border-radius:20px;padding:22px;min-width:0;box-shadow:0 6px 16px #32428b06}
+h2{font-size:19px;margin:0}label{display:block;font-weight:650;font-size:14px;margin:14px 0 7px}
+textarea{background:#111c33;color:#d4e4ff;padding:16px;border:0;border-radius:12px;width:100%;font:14px/1.65 monospace;resize:vertical;display:block}
+#paths{background:#f6f7fc;color:#213455;border:1px solid #dfe3ef}#stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:20px 0}
+.metric{padding:13px;background:#f4f6fa;border-radius:12px;font-size:13px}.metric b{display:block;font-size:26px}
+.missing{color:#ae3243;background:#fff0f1}.case{color:#8f5607;background:#fff5da}.ok{color:#08634b;background:#def7ee}
+article{border-top:1px solid #e6e9f2;padding:14px 0;overflow-wrap:anywhere}code{font:600 14px/1.5 monospace;display:block;margin:6px 0}article b{padding:3px 8px;border-radius:7px;font-size:13px}
+footer{padding:24px 0;font-size:14px}#results{max-height:410px;overflow:auto}#actions{margin-top:16px}#error{color:#aa2344}
+@media(max-width:790px){.grid{grid-template-columns:1fr}section{padding:16px}header{height:70px}header b{font-size:19px}.hero{padding:24px 0}button,select{padding:9px 11px}.row{gap:7px}header a{font-size:14px}}
+</style>
+<header><b dir="ltr"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path d="M10 9v14q0 4 4 4h11M10 18h10q5 0 5-5V9" fill="none" stroke="white" stroke-width="2.5"/><g fill="#9affcf"><circle cx="10" cy="9" r="3"/><circle cx="25" cy="9" r="3"/><circle cx="25" cy="27" r="3"/></g></svg>SkillTrail</b><div class="row"><button id="lang">العربية</button><a href="https://github.com/MoTaher77/SkillTrail">GitHub ↗</a></div></header>
+<main><div class="hero"><span class="badge" data-t="● Local scan|● فحص محلي"></span>
+<h1 data-t="Will your skill work on its own?|هل تعمل مهارتك بمفردها؟"></h1>
+<p data-t="Compare links in SKILL.md with your file list. Your text stays in this browser.|قارن روابط SKILL.md بقائمة ملفاتك. يبقى النص داخل متصفحك."></p></div>
+<div class="grid"><section><div class="row"><h2 data-t="Skill files|ملفات المهارة"></h2><button id="demo" data-t="Load example|تحميل المثال"></button></div>
+<label for="body">SKILL.md</label><textarea dir="ltr" id="body" rows="7" spellcheck="false"></textarea>
+<label for="paths" data-t="Available paths · one per line|المسارات المتاحة · مسار لكل سطر"></label>
+<textarea dir="ltr" id="paths" rows="4" spellcheck="false"></textarea>
+<div id="actions" class="row"><input type="file" id="folder" webkitdirectory multiple hidden><button id="pick" data-t="Choose folder|اختيار مجلد"></button><button id="clear" data-t="Clear|مسح"></button><button id="run" class="primary" data-t="Inspect links|فحص الروابط"></button></div>
+<div role="alert" id="error"></div></section>
+<section id="panel"><div class="row"><h2 data-t="Link report|تقرير الروابط"></h2><select id="filter" aria-label="Filter"><option value="" data-t="All links|كل الروابط"></option><option value="missing" data-t="Missing|مفقود"></option><option value="case" data-t="Case mismatch|حالة الأحرف"></option><option value="ok" data-t="Found|موجود"></option></select></div>
+<div id="stats" aria-live="polite"></div><div id="results"></div>
+<div class="row"><button id="save" data-t="Export JSON|تصدير JSON"></button><small id="status"></small></div></section></div>
+<footer><span data-t="Direct references only. Use the CLI to follow nested guides.|يفحص الروابط المباشرة فقط. استخدم أداة سطر الأوامر لتتبّع الأدلة الفرعية."></span><a href="https://github.com/MoTaher77/SkillTrail#readme" dir="ltr">MoTaher77 · v0.3.0 ↗</a></footer></main>
+<script>
+function inspect(text, paths){
+ const normalize=s=>{
+   const out=[];
+   for(const p of s.split('/')){
+     if(!p||p==='.')continue;
+     if(p==='..'&&out.length&&out.at(-1)!=='..')out.pop();else out.push(p);
+   }
+   return out.join('/');
+ };
+ const files=new Set(['SKILL.md',...paths.split(/\r?\n/).map(x=>normalize(x.trim())).filter(Boolean)]);
+ const lower=new Map();
+ for(const path of files){let k=path.toLowerCase();lower.set(k,lower.has(k)?null:path)}
+ let rows=[],fence='';
+ text.split(/\r?\n/).forEach((line,i)=>{
+   const marker=line.trimStart().match(/^(~{3,}|`{3,})/);
+   if(marker){if(!fence)fence=marker[0];else if(marker[0].startsWith(fence))fence='';return}
+   if(fence)return;
+   function add(raw){
+     if(!raw||/^(?:[\w+.-]+:|\/|#)/.test(raw))return;
+     let value=raw.split(/[?#]/)[0];if(!value)return;
+     try{value=decodeURIComponent(value)}catch{}
+     const path=normalize(value),match=lower.get(path.toLowerCase());
+     const status=files.has(path)?'ok':match?'case':'missing';
+     rows.push({line:i+1,path,status,suggestion:status==='case'?match:null});
+   }
+   const rest=line.replace(/\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\s*\)/g,(_,a,b)=>{add(a||b);return ' '}).replace(/[\w+.-]+:\/\/[^\s`]+/g,' ');
+   for(const m of rest.matchAll(/(?<![\w/.:~-])((?:(?:\.\.?\/)+|(?:references|scripts|assets)\/)[\p{L}\p{N}_./+@-]+\.[\w-]+)/gu))add(m[1]);
+ });
+ return rows;
+}
+</script>
+<script>
+const $=id=>document.getElementById(id);
+let ar=navigator.language.startsWith('ar'), rows=[],sample=true;
+const t=s=>s.split('|')[ar?1:0];
+const names={missing:'Missing|مفقود',case:'Case mismatch|حالة الأحرف',ok:'Found|موجود'};
+function put(parent,tag,value,cls=''){let e=document.createElement(tag);e.className=cls;e.textContent=value;parent.append(e);return e}
+function render(){
+ $('stats').replaceChildren();$('results').replaceChildren();
+ for(const k of Object.keys(names)){
+   let card=put($('stats'),'div','',k+' metric');
+   put(card,'b',rows.filter(r=>r.status===k).length);put(card,'span',t(names[k]));
+ }
+ const selected=rows.filter(r=>!$('filter').value||$('filter').value===r.status);
+ for(const r of selected.slice(0,300)){
+   const a=put($('results'),'article',''),bar=put(a,'div','','row');
+   put(bar,'b',t(names[r.status]),r.status);put(bar,'small',t('Line |السطر ')+r.line);
+   put(a,'code',r.path).dir='ltr';
+   if(r.suggestion)put(a,'code','→ '+r.suggestion).dir='ltr';
+   if(r.status==='missing')put(a,'small',t('Check the path or include this file.|تحقق من المسار أو أضف الملف.'));
+ }
+ if(!selected.length)put($('results'),'p',t('No matching references.|لا توجد مراجع مطابقة.'));
+ if(selected.length>300)put($('results'),'p',t('Showing 300. Export for full results.|تظهر أول 300 نتيجة. صدّر للاطلاع على البقية.'));
+ $('status').textContent=sample?t('Example data|بيانات تجريبية'):t('Your input|مدخلاتك');
+ $('save').disabled=!rows.length;
+}
+function scan(){rows=inspect($('body').value,$('paths').value);$('filter').value='';render()}
+function translate(){
+ document.documentElement.lang=ar?'ar':'en';document.documentElement.dir=ar?'rtl':'ltr';
+ $('lang').textContent=ar?'English':'العربية';
+ for(const e of document.querySelectorAll('[data-t]'))e.textContent=t(e.dataset.t);
+ render();
+}
+function loadDemo(){
+ sample=true;$('error').textContent='';
+ $('body').value='# Publish a release\n\nRead [guide](references/Guide.md)\nUse `scripts/check.py`\nAttach [logo](assets/logo.svg)\nRead ../shared/SKILL.md';
+ $('paths').value='references/guide.md\nscripts/check.py\n../shared/SKILL.md';scan();
+}
+$('demo').onclick=loadDemo;$('lang').onclick=()=>{ar=!ar;translate()};
+$('run').onclick=()=>{scan();$('panel').scrollIntoView({block:'nearest'})};
+$('filter').onchange=render;
+for(const field of ['body','paths'])$(field).oninput=()=>{sample=false;$('error').textContent='';scan()};
+$('clear').onclick=()=>{sample=false;$('body').value=$('paths').value=$('error').textContent='';scan();$('body').focus()};
+$('pick').onclick=()=>$('folder').click();
+$('folder').onchange=async()=>{
+ const files=Array.from($('folder').files);$('folder').value='';
+ if(!files.length)return;
+ const path=f=>f.webkitRelativePath.split('/').slice(1).join('/');
+ const entry=files.find(f=>path(f)==='SKILL.md');
+ if(!entry||entry.size>2000000){$('error').textContent=t('Choose a folder with SKILL.md (up to 2 MB) at its root.|اختر مجلدًا يحتوي مباشرةً على SKILL.md بحجم لا يتجاوز 2 ميجابايت.');return}
+ try{
+   $('body').value=await entry.text();$('paths').value=files.map(path).filter(x=>x!=='SKILL.md').join('\n');
+   sample=false;$('error').textContent='';scan()
+ }catch{$('error').textContent=t('Unable to read the file.|تعذّرت قراءة الملف.')}
+};
+$('save').onclick=()=>{
+ const link=document.createElement('a');link.download='skilltrail.json';
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+};
+translate();loadDemo();
+</script></html>

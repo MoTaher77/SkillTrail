@@ -7,6 +7,20 @@ A skill links to a guide. That guide loads a sibling skill. The full repository 
 
 Python 3.10+ · Standard library only · Offline · No skill execution
 
+## Try it in a browser
+
+[Download the English / Arabic inspector](https://github.com/MoTaher77/SkillTrail/raw/refs/heads/main/docs/index.html) and open the HTML file locally. Paste SKILL.md and list relative file paths, or select a folder containing SKILL.md. The inspector reads the entry file and filenames locally. It checks direct links only. Review exported paths before sharing JSON.
+
+## Run with npx
+
+Requires Node 18+, Git and Python 3.10+ on PATH. The launcher forwards arguments and exit codes to the Python CLI. This command installs from GitHub, without a registry release.
+
+```sh
+npx --yes github:MoTaher77/SkillTrail skills my-tool --strict
+```
+
+For reproducible runs, append # followed by a reviewed commit SHA to the GitHub package spec. The CLI follows nested Markdown references.
+
 ## Try a broken release
 
 From the extracted project directory, run

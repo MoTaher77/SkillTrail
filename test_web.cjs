@@ -1,0 +1,11 @@
+const assert = require('node:assert/strict');
+const html = require('node:fs').readFileSync('docs/index.html','utf8');
+const parts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+new Function(parts[1][1]);
+const scan = new Function(parts[0][1]+';return inspect')();
+assert.deepEqual(scan('[x](Guide.md) scripts/demo.py ../shared/SKILL.md','guide.md\n../shared/SKILL.md').map(x=>x.status),['case','missing','ok']);
+assert.deepEqual(scan('~~~\n../test.md\n~~~\n[x](https://a.com/scripts/b.py)',''),[]);
+assert.equal(scan('[x](دليل%20المطور.md#section)','دليل المطور.md')[0].status,'ok');
+assert.equal(scan('scripts/Test.py','scripts/TEST.py\nscripts/test.py')[0].status,'missing');
+assert.equal(scan('[here](a/../SKILL.md)','')[0].status,'ok');
+console.log('5 web checks passed');
