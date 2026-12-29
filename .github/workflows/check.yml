@@ -13,3 +13,4 @@ jobs:
       - run: python3 skilltrail.py examples shared --strict
       - run: node bin/skilltrail.cjs examples shared --strict
       - run: node test_web.cjs
+      - run: python3 skilltrail.py doctor --json

@@ -47,3 +47,26 @@ assert z.read('skills/one/references/دليل.md')==b'../../shared/SKILL.md'
  console.log('ZIP import, transitive scan, export, independent Python read and failure checks passed');
 }
 checkZip().catch(err=>{console.error(err);process.exitCode=1});
+const inspectLayouts=new Function(parts[0][1]+';return inspectLayouts')();
+async function checkLayouts(){
+ const src='repo-main/.agents/skills/brief/SKILL.md';
+ const entries=new Map([[src,'Read ../common/SKILL.md'],
+   ['repo-main/.agents/skills/common/SKILL.md','shared'],
+   ['repo-main/.cursor/skills/brief/SKILL.md','user edits']]);
+ const list=new Map([...entries].map(([key,text])=>{
+   const bytes=new TextEncoder().encode(text);return [key,{size:bytes.length,read:async()=>bytes}]
+ }));
+ const result=await collect(list,src);
+ const layouts=await inspectLayouts(list,src,result);
+ assert.equal(layouts.agents.same,2);
+ assert.deepEqual(layouts.cursor.conflicts,['.cursor/skills/brief/SKILL.md']);
+ assert.equal(layouts.claude.conflicts.length,0);
+ assert.equal(layouts.claude.entry,'.claude/skills/brief/SKILL.md');
+ const bytes=new Uint8Array(await makeZip(layouts.claude.files).arrayBuffer());
+ const unpacked=await collect(openZip(bytes),layouts.claude.entry);
+ assert.equal(unpacked.files.size,2);
+ assert.equal(unpacked.errors.length,0);
+ assert.throws(()=>makeZip(new Map([['.agents/skills/brief/.env',new Uint8Array()]])));
+ console.log('Project layout checks passed');
+}
+checkLayouts().catch(err=>{console.error(err);process.exitCode=1});

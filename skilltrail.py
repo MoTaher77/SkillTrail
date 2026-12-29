@@ -61,7 +61,7 @@ def resolve(root, base, path):
             part = similar[0]
             changed = True
         current = current / part
-        if current.is_symlink():
+        if is_link(current):
             return Path(*parts), 'symlink'
     return current.relative_to(root), 'case' if changed else 'ok'
 
@@ -145,7 +145,7 @@ article{{display:grid;grid-template-columns:112px 1fr;gap:8px}}b{{color:#ae3a27;
 [data-state=external] b{{color:#835500}}[data-state=ok] b{{color:#067358}}h3{{margin:4px 0;font:600 16px monospace}}
 code{{display:block;color:#426280;margin-top:6px}}select{{padding:8px;border-radius:8px;background:white;color:inherit}}
 summary{{cursor:pointer;font-weight:650}}footer{{margin-top:24px}}@media(max-width:570px){{article{{display:block}}header small{{font-size:11px}}}}
-</style><main><header>↳ SkillTrail <small>OFFLINE / 0.4.0</small></header>
+</style><main><header>↳ SkillTrail <small>OFFLINE / 0.5.0</small></header>
 <aside><span>{e(data['skill'])}/SKILL.md</span><h1>{'No detected blockers' if data['standalone'] else 'Needs attention before sharing'}</h1>
 <section><div><strong>{len(data['files'])}</strong>Files</div><div><strong>{len(data['referenced_siblings'])}</strong>Siblings</div><div><strong>{data['errors']}</strong>Issues</div></section></aside>
 <details><summary>Referenced files · {len(data['files'])}</summary>
@@ -243,8 +243,293 @@ def bundle(root, data, destination):
     return dict(path=str(destination), bytes=buf.tell(), files=len(data['files']), checked=True)
 
 
+# Project-local layouts. Cursor can also use the shared .agents location.
+LAYOUTS = {'agents': '.agents/skills', 'claude': '.claude/skills', 'cursor': '.cursor/skills'}
+
+
+def portable_key(value):
+    return unicodedata.normalize('NFC', value).casefold()
+
+
+def is_link(path):
+    return path.is_symlink() or getattr(path, 'is_junction', lambda: False)()
+
+
+def checked_path(root, relative):
+    current = root
+    for part in Path(relative).parts:
+        if part in ('', '.', '..') or Path(part).anchor:
+            raise ValueError(f'Unsafe component: {part!r}')
+        if current.exists():
+            if not current.is_dir():
+                raise ValueError(f'Not a directory: {current.name!r}')
+            if any(p.name != part and portable_key(p.name) == portable_key(part)
+                   for p in current.iterdir()):
+                raise ValueError(f'Path spelling conflict: {part!r}')
+        current = current / part
+        if is_link(current):
+            raise ValueError(f'Linked path, review manually: {current.name!r}')
+    return current
+
+
+def fingerprint(file):
+    import hashlib
+    if is_link(file) or not file.is_file() or file.stat().st_size > 25_000_000:
+        raise ValueError(f'Unsupported file: {file.name!r}')
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def inventory(folder):
+    """Include sidecar files even when paths are constructed at runtime."""
+    pending = [folder]
+    files, seen = {}, {}
+    total = 0
+    while pending:
+        for path in sorted(pending.pop().iterdir()):
+            name = path.relative_to(folder).as_posix()
+            if is_link(path) or len(path.relative_to(folder).parts) > 30:
+                raise ValueError(f'Linked or deeply nested entry: {name!r}')
+            if path.is_dir():
+                if path.name.startswith('.'):
+                    raise ValueError(f'Hidden directory: {name!r}')
+                pending.append(path)
+                continue
+            check_member(name, seen)
+            total += path.stat().st_size
+            if len(files) >= 500 or total > 25_000_000:
+                raise ValueError('Skill exceeds 500 files or 25 MB')
+            files[name] = fingerprint(path)
+    if 'SKILL.md' not in files:
+        raise ValueError('Missing SKILL.md')
+    return files
+
+
+def delta(left, right):
+    return dict(added=sorted(right.keys() - left.keys()),
+                removed=sorted(left.keys() - right.keys()),
+                changed=sorted(k for k in left.keys() & right.keys() if left[k] != right[k]))
+
+
+def diagnose(root):
+    entries, warnings, declared = {}, [], {}
+    for agent, relative in LAYOUTS.items():
+        try:
+            base = checked_path(root, relative)
+            if not base.exists():
+                continue
+            for folder in sorted(base.iterdir()):
+                if folder.name.startswith('.'):
+                    continue
+                try:
+                    if is_link(folder):
+                        target = folder.resolve(strict=True)
+                        if target not in [root / loc / folder.name for loc in LAYOUTS.values()]:
+                            raise ValueError('Link points outside recognized layouts')
+                        if not target.is_dir() or not (target / 'SKILL.md').is_file() or is_link(target / 'SKILL.md'):
+                            raise ValueError('Linked skill has no regular SKILL.md')
+                        record = dict(status='linked', target=target.relative_to(root).as_posix())
+                    elif folder.is_dir():
+                        files = inventory(folder)
+                        scan = audit(base, folder.name)
+                        broken = [f"{r['source']}:{r['line']} {r['link']}" for r in scan['links']
+                                  if r['status'] not in ('ok', 'external')]
+                        record = dict(status='broken' if broken else 'present', files=files, issues=broken)
+                        body = (folder/'SKILL.md').read_text(encoding='utf-8-sig')
+                        if body.startswith('---\n'):
+                            header = body.split('\n---', 1)[0]
+                            match = re.search(r'^name:[ \t]*([a-z0-9_-]+)[ \t]*$', header, re.M | re.I)
+                            if match:
+                                declared.setdefault(portable_key(match[1]), set()).add(folder.name)
+                    else:
+                        continue
+                except (ValueError, OSError, RuntimeError) as exc:
+                    record = dict(status='blocked', reason=str(exc))
+                entries.setdefault(folder.name, {})[agent] = record
+        except (OSError, ValueError) as exc:
+            warnings.append(f'{agent}: {exc}')
+    for label, folders in declared.items():
+        if len(folders) > 1:
+            warnings.append(f'Duplicate declared name {label!r}: {sorted(folders)!r}')
+    locked = set()
+    for path in ['skills-lock.json', '.agents/.skill-lock.json']:
+        try:
+            file = checked_path(root, path)
+            if not file.exists():
+                continue
+            if not file.is_file() or file.stat().st_size > 2_000_000:
+                raise ValueError('Expected regular lock file up to 2 MB')
+            info = json.loads(file.read_text(encoding='utf-8-sig'))
+            if not isinstance(info, dict) or not isinstance(info.get('skills'), dict):
+                raise ValueError('Expected a skills object')
+            locked.update(info['skills'])
+        except (ValueError, OSError, RecursionError) as exc:
+            warnings.append(f'{path}: {exc}')
+    rows = []
+    for name in sorted(set(entries) | locked):
+        copies = entries.get(name, {})
+        baseline = next((k for k in LAYOUTS if 'files' in copies.get(k, {})), None)
+        first = copies[baseline]['files'] if baseline else {}
+        for agent, info in copies.items():
+            if 'files' in info:
+                files = info.pop('files')
+                if files != first:
+                    info['diff'] = delta(first, files)
+                    if info['status'] == 'present':
+                        info['status'] = 'different'
+                info['count'] = len(files)
+        for agent in LAYOUTS:
+            copies.setdefault(agent, {'status': 'missing'})
+        suggestion = None
+        if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name):
+            states = {k: v['status'] for k, v in copies.items()}
+            if states['agents'] == 'present' and states['claude'] == 'missing':
+                suggestion = f'skilltrail sync {name} --to claude'
+            elif states['claude'] == 'present' and states['agents'] == 'missing':
+                suggestion = f'skilltrail sync {name} --from claude --to agents'
+        rows.append(dict(name=name, locked=name in locked, baseline=baseline, copies=copies, preview=suggestion))
+    return dict(skills=rows, warnings=warnings)
+
+
+def plan_sync(root, source, target, skill):
+    if source == target:
+        raise ValueError('Choose two different layouts')
+    src = checked_path(root, LAYOUTS[source])
+    dst = checked_path(root, LAYOUTS[target])
+    if not re.fullmatch(r'[\w][\w.-]*', skill) or skill.endswith('.'):
+        raise ValueError('Expected one skill folder name')
+    scan = audit(src, skill)
+    if scan['errors']:
+        raise ValueError('Resolve broken source references before copying. Run doctor.')
+    names = sorted({Path(x).parts[0] for x in scan['files']})
+    selected, conflicts, seen = {}, [], {}
+    total = 0
+    for name in names:
+        folder = checked_path(src, name)
+        if not (folder / 'SKILL.md').is_file():
+            raise ValueError(f'Non-skill sibling {name!r}. Use --bundle for this layout.')
+        for part, digest in inventory(folder).items():
+            rel = f'{name}/{part}'
+            check_member(rel, seen)
+            total += (src/rel).stat().st_size
+            if total > 25_000_000 or len(selected) >= 500:
+                raise ValueError('Plan exceeds 500 files or 25 MB')
+            output = checked_path(dst, rel)
+            if output.exists():
+                status = 'same' if fingerprint(output) == digest else 'conflict'
+            else:
+                status = 'create'
+            if status == 'conflict':
+                conflicts.append(rel)
+            selected[rel] = dict(status=status, digest=digest)
+    return dict(source=source, target=target, skill=skill, folders=names,
+                files=selected, conflicts=conflicts, applied=False)
+
+
+def apply_sync(root, plan):
+    if plan['conflicts']:
+        raise ValueError('Conflicting destination files')
+    src = LAYOUTS[plan['source']]
+    dst = LAYOUTS[plan['target']]
+    created, dirs = [], []
+    try:
+        # Publish entry points last. Existing files are never opened for writing.
+        for rel, item in sorted(plan['files'].items(), key=lambda pair: pair[0].endswith('/SKILL.md')):
+            if item['status'] != 'create':
+                continue
+            file = checked_path(root, f'{src}/{rel}')
+            if fingerprint(file) != item['digest']:
+                raise ValueError(f'Source changed: {rel!r}')
+            dest = checked_path(root, f'{dst}/{rel}')
+            for parent in reversed(dest.parents):
+                if parent.is_relative_to(root) and not parent.exists():
+                    parent.mkdir()
+                    dirs.append(parent)
+            with dest.open('xb') as handle:
+                created.append((dest, dest.stat()))
+                handle.write(file.read_bytes())
+            if file.stat().st_mode & 0o111:
+                dest.chmod(0o755)
+        after = plan_sync(root, plan['source'], plan['target'], plan['skill'])
+        if (after['files'].keys() != plan['files'].keys()
+                or any(item['status'] != 'same' or item['digest'] != plan['files'][rel]['digest']
+                       for rel, item in after['files'].items())
+                or audit(root/dst, plan['skill'])['errors']):
+            raise ValueError('Verification failed')
+        plan['applied'] = True
+    except BaseException:
+        for path, original in reversed(created):
+            try:
+                if not is_link(path) and path.stat().st_ino == original.st_ino:
+                    path.unlink()
+            except OSError:
+                pass
+        for path in reversed(dirs):
+            try:
+                path.rmdir()
+            except OSError:
+                pass
+        raise
+
+
+def workspace_cli():
+    parser = argparse.ArgumentParser(description='Compare and repair local skill layouts')
+    parser.add_argument('action', choices=['doctor', 'sync'])
+    parser.add_argument('--root', type=Path, default=Path.cwd(), help='Project folder or explicit home directory')
+    parser.add_argument('--json', action='store_true')
+    if sys.argv[1] == 'sync':
+        parser.add_argument('skill')
+        parser.add_argument('--from', dest='source', choices=LAYOUTS, default='agents')
+        parser.add_argument('--to', dest='target', choices=LAYOUTS, required=True)
+        parser.add_argument('--apply', action='store_true', help='Create missing files only')
+    args = parser.parse_args()
+    try:
+        root = args.root.resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError('Expected a directory')
+        if args.action == 'doctor':
+            data = diagnose(root)
+            failed = bool(data['warnings'])
+            if not args.json:
+                print('Skill | agents | claude | cursor')
+            for row in data['skills']:
+                states = [row['copies'][k]['status'] for k in LAYOUTS]
+                failed |= any(x in ('different', 'broken', 'blocked') for x in states) or all(x == 'missing' for x in states)
+                if not args.json:
+                    print(repr(row['name']), *states, sep=' | ')
+                    for agent, info in row['copies'].items():
+                        for key in ('issues', 'diff', 'reason', 'target'):
+                            if info.get(key):
+                                print(f"  {agent} {key}: {info[key]!r}")
+                    if row['preview']:
+                        print('  Preview from this root:', row['preview'])
+                    if all(x == 'missing' for x in states):
+                        print('  Lock entry without a local copy')
+            if not args.json:
+                for warning in data['warnings']:
+                    print(f'Warning: {warning!r}')
+                print('Folder inventory only. Cursor can use agents. Missing optional layouts are normal.')
+        else:
+            data = plan_sync(root, args.source, args.target, args.skill)
+            failed = bool(data['conflicts'])
+            if args.apply and not failed:
+                apply_sync(root, data)
+            if not args.json:
+                print(f"{LAYOUTS[args.source]} -> {LAYOUTS[args.target]}")
+                for rel, info in data['files'].items():
+                    print(f"{info['status']:10} {rel!r}")
+                print('Blocked. No writes.' if failed else 'Verified.' if data['applied'] else 'Preview only. Review all files before --apply.')
+        if args.json:
+            print(json.dumps(data, indent=2))
+        return int(failed)
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if len(sys.argv) > 1 and (sys.argv[1] == 'sync' or
+                              (sys.argv[1] == 'doctor' and (len(sys.argv) == 2 or sys.argv[2].startswith('-')))):
+        return workspace_cli()
+    parser = argparse.ArgumentParser(description=__doc__, epilog='Also: skilltrail doctor --help | skilltrail sync --help')
     parser.add_argument('collection', type=Path)
     parser.add_argument('skill')
     parser.add_argument('--bundle', type=Path, help='Create a checked ZIP of reachable files')
